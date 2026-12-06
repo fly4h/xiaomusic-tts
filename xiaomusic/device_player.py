@@ -883,31 +883,44 @@ class XiaoMusicDevice:
         return False
 
     async def text_to_speech(self, value):
-        """文字转语音"""
+        """文字转语音
+
+        发声链路按顺序回退，直到其中一条成功：
+        1. edge-tts（微软）—— 失败时（如 403/超时）回退到小米原生 TTS
+        2. MiIO TTS（设备端命令，L15A 等机型）—— 失败时（如 xiaomiio 登录 70016）回退
+        3. Mina 云端 TTS —— 走当前扫码会话，不需要密码登录
+        edge_tts_voice == "disable" 时关闭全部 TTS（避免走到小米 TTS 导致 token 失效）。
+        """
         try:
             # 检查设置中是否启用了语音TTS。如果是关闭，直接退出，避免后续走到小米TTS，导致token失效
             if self.config.edge_tts_voice == "disable":
                 return
-            # 检查是否配置了 edge-tts 语音角色
-            elif self.config.edge_tts_voice:
-                await self._text_to_speech_edge_tts(value)
-            else:
-                # 使用原有的 TTS 逻辑
-                # 有 tts command 优先使用 tts command 说话
-                if self.hardware in TTS_COMMAND:
+            # 1. edge-tts
+            if self.config.edge_tts_voice:
+                try:
+                    await self._text_to_speech_edge_tts(value)
+                    return
+                except Exception as e:
+                    self.log.warning(f"edge-tts 失败，回退到小米 TTS: {e}")
+            # 2. MiIO TTS（有 tts command 的机型优先）
+            if self.hardware in TTS_COMMAND:
+                try:
                     tts_cmd = TTS_COMMAND[self.hardware]
                     self.log.info("Call MiIOService tts.")
-                    value = value.replace(" ", ",")  # 不能有空格
+                    # MiIO 命令不能有空格
                     await miio_command(
                         self.auth_manager.miio_service,
                         self.did,
-                        f"{tts_cmd} {value}",
+                        f"{tts_cmd} {value.replace(' ', ',')}",
                     )
-                else:
-                    self.log.debug("Call MiNAService tts.")
-                    await self.auth_manager.mina_service.text_to_speech(
-                        self.device_id, value
-                    )
+                    return
+                except Exception as e:
+                    self.log.warning(f"MiIO TTS 失败，回退到 Mina 云端 TTS: {e}")
+            # 3. Mina 云端 TTS（走当前会话，不需要密码）
+            self.log.debug("Call MiNAService tts.")
+            await self.auth_manager.mina_service.text_to_speech(
+                self.device_id, value
+            )
         except Exception as e:
             self.log.exception(f"Execption {e}")
 
@@ -973,6 +986,9 @@ class XiaoMusicDevice:
 
         except Exception as e:
             self.log.exception(f"edge-tts 播放失败: {e}")
+            # 向上抛出，让 text_to_speech 回退到小米原生 TTS，
+            # 而不是静默失败（旧行为：记录后直接返回，音箱不出声）。
+            raise
 
     async def group_player_play(self, url, name=""):
         """同一组设备播放"""
