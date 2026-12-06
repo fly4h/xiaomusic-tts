@@ -317,6 +317,20 @@ class AuthManager:
                             auth_manager.log.info(
                                 "[PATCH-mi_request] 恢复 passToken 后重新登录成功，重试原始请求"
                             )
+                            # clear() 清掉了共享 cookie jar（轮询器也用它），
+                            # 只靠本次登录的 Set-Cookie 可能补不全
+                            # （xiaomiio 登录后缺 userId，轮询会 400），
+                            # 从 .mi.token 重建一份完整的 jar。
+                            try:
+                                cookie_jar = auth_manager.get_cookie()
+                                if cookie_jar:
+                                    auth_manager.mi_session.cookie_jar.update_cookies(
+                                        cookie_jar
+                                    )
+                            except Exception as e:
+                                auth_manager.log.warning(
+                                    f"[PATCH-mi_request] 重建 cookie jar 失败: {e}"
+                                )
                             return await original_mi_request(
                                 sid, url, data, headers, False
                             )

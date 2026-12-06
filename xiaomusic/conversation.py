@@ -168,9 +168,15 @@ class ConversationPoller:
                 r = await session.get(url, timeout=timeout, cookies=cookies)
 
                 if r.status != 200:
-                    self.log.warning(f"Request failed with status {r.status}")
-                    if i == 2 and r.status == 401:
-                        await self._try_reinit("401错误")
+                    try:
+                        body = (await r.text())[:300]
+                    except Exception:
+                        body = "<body unreadable>"
+                    self.log.warning(f"Request failed with status {r.status}: {body}")
+                    # 400 和 401 都可能是 cookie 失效/缺失（400 常为缺 userId），
+                    # 需要重建 cookie jar 才能自愈；只对 401 重试曾导致 400 死循环。
+                    if i == 2 and r.status in (400, 401):
+                        await self._try_reinit(f"{r.status}错误")
                     continue
 
             except asyncio.CancelledError:
