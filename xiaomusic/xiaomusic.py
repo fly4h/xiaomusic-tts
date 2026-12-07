@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import asyncio
+import json
 import logging
 import os
 import re
+import time
 from logging.handlers import RotatingFileHandler
 
 import aiohttp
@@ -308,6 +310,24 @@ class XiaoMusic:
         self.log.info(f"手动推送链接：{arg1}")
         url = arg1
         return await self.device_manager.devices[did].group_player_play(url)
+
+    # 语音桥：把“团子”后面的命令写入队列，由外部 cron 取走执行
+    # 本方法本身保持静默（只写队列，不发声）；确认音由 cron 经 TTS 发
+    async def bridge_enqueue(self, did="", arg1="", **kwargs):
+        try:
+            queue_file = os.path.join(self.config.conf_path, "bridge-queue.jsonl")
+            entry = {
+                "ts": int(time.time()),
+                "did": did,
+                "cmd": (arg1 or "").strip(),
+            }
+            line = json.dumps(entry, ensure_ascii=False)
+            # 一次 open-append-write，追加写入
+            with open(queue_file, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+            self.log.info(f"bridge_enqueue ok. did:{did} cmd:{entry['cmd']}")
+        except Exception as e:
+            self.log.exception(f"bridge_enqueue failed: {e}")
 
     # 口令:单曲循环
     async def set_play_type_one(self, did="", **kwargs):
