@@ -20,8 +20,8 @@ from xiaomusic.utils.system_utils import validate_proxy
 # 默认口令
 def default_key_word_dict():
     return {
-        # 语音桥：关键词“团子”优先匹配，把后面的命令写入队列交由外部处理
-        "团子": "bridge_enqueue",
+        # 语音桥：关键词“在线播放”优先匹配，把后面的命令写入队列交由外部处理
+        "在线播放": "bridge_enqueue",
         "下一首": "play_next",
         "上一首": "play_prev",
         "单曲循环": "set_play_type_one",
@@ -55,8 +55,8 @@ KEY_WORD_ARG_BEFORE_DICT = {
 # 口令匹配优先级
 def default_key_match_order():
     return [
-        # “团子”必须排在最前面，否则“放/播放”等内置关键词会先匹配上带“团子”的命令
-        "团子",
+        # “在线播放”必须排在最前面，否则“放/播放”等内置关键词会先匹配上带“在线播放”的命令
+        "在线播放",
         "分钟后关机",
         "下一首",
         "上一首",
@@ -166,7 +166,7 @@ class Config:
     )
     keywords_play: str = os.getenv("XIAOMUSIC_KEYWORDS_PLAY", "播放歌曲,放歌曲")
     keywords_online_play: str = os.getenv(
-        "XIAOMUSIC_KEYWORDS_ONLINE_PLAY", "在线播放,搜索歌曲"
+        "XIAOMUSIC_KEYWORDS_ONLINE_PLAY", "搜索歌曲"
     )
     keywords_online_playlist_play: str = os.getenv(
         "XIAOMUSIC_KEYWORDS_ONLINE_PLAYLIST", "在线歌单,搜索歌单"

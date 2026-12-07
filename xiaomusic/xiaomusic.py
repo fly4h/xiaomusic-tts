@@ -311,7 +311,7 @@ class XiaoMusic:
         url = arg1
         return await self.device_manager.devices[did].group_player_play(url)
 
-    # 语音桥：把“团子”后面的命令写入队列，由外部 cron 取走执行
+    # 语音桥：把“在线播放”后面的命令写入队列，由外部 cron 取走执行
     # 本方法本身保持静默（只写队列，不发声）；确认音由 cron 经 TTS 发
     async def bridge_enqueue(self, did="", arg1="", **kwargs):
         try:
