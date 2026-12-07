@@ -68,11 +68,11 @@ class AuthManager:
         self.mi_token_home = os.path.join(self.config.conf_path, ".mi.token")
         self.log.info(
             f"[AUTH] init_all_data 开始, "
-            f"mina_service={'None' if self.mina_service is None else '已创建'}, "
+            f"mina_service={"None" if self.mina_service is None else "已创建"}, "
             f"login_acount={self.login_acount}, "
             f"config.account={self.config.account}, "
-            f"config.password={'***' if self.config.password else '(空)'}, "
-            f"auth.json存在={os.path.isfile(os.path.join(self.config.conf_path, 'auth.json'))}, "
+            f"config.password={"***" if self.config.password else "(空)"}, "
+            f"auth.json存在={os.path.isfile(os.path.join(self.config.conf_path, "auth.json"))}, "
             f".mi.token存在={os.path.isfile(self.mi_token_home)}, "
             f"force_login={force_login}"
         )
@@ -157,7 +157,7 @@ class AuthManager:
 
     async def login_miboy(self):
         self.log.info(
-            f"[AUTH-LOGIN] 开始登录, account={self.config.account or '(空/扫码登录)'}"
+            f"[AUTH-LOGIN] 开始登录, account={self.config.account or "(空/扫码登录)"}"
         )
         try:
             mi_account = MiAccount(
@@ -171,14 +171,14 @@ class AuthManager:
             token_info = mi_account.token
             self.log.info(
                 f"[AUTH-LOGIN] MiAccount 创建成功, "
-                f"token keys={list(token_info.keys()) if token_info else 'None'}, "
-                f"has_passToken={'passToken' in (token_info or {})}, "
+                f"token keys={list(token_info.keys()) if token_info else "None"}, "
+                f"has_passToken={"passToken" in (token_info or {})}, "
                 f".mi.token存在={os.path.isfile(self.mi_token_home)}"
             )
 
             login_result = await mi_account.login("micoapi")
             self.log.info(
-                f"[AUTH-LOGIN] mi_account.login('micoapi') 返回: {login_result}"
+                f"[AUTH-LOGIN] mi_account.login("micoapi") 返回: {login_result}"
             )
 
             if not login_result:
@@ -261,8 +261,8 @@ class AuthManager:
             old_token = old_mi_account.token
             self.log.info(
                 f"[AUTH-FRESH] 新 MiAccount token keys="
-                f"{list(new_token.keys()) if new_token else 'None'}, "
-                f"旧 token keys={list(old_token.keys()) if old_token else 'None'}"
+                f"{list(new_token.keys()) if new_token else "None"}, "
+                f"旧 token keys={list(old_token.keys()) if old_token else "None"}"
             )
 
             result = await new_account.login("micoapi")
@@ -306,6 +306,18 @@ class AuthManager:
                     f"尝试从 auth.json 恢复 passToken 后重试..."
                 )
 
+                # 快照清 jar 之前的 cookie：这个 jar 与轮询器共用，恢复登录
+                # 只补回当次 sid 的 cookie，清掉的 userId / micoapi serviceToken
+                # 必须从快照补回，否则轮询会 400（缺 userId）。
+                # 快照与 clear() 之间没有 await，不存在竞态。
+                saved_cookies = []
+                try:
+                    saved_cookies = list(mi_account.session.cookie_jar)
+                except Exception as e:
+                    auth_manager.log.warning(
+                        f"[PATCH-mi_request] 快照 cookie jar 失败: {e}"
+                    )
+
                 mi_account.session.cookie_jar.clear()
                 auth_manager.log.info("[PATCH-mi_request] 已清理 session cookie jar")
 
@@ -330,6 +342,34 @@ class AuthManager:
                             except Exception as e:
                                 auth_manager.log.warning(
                                     f"[PATCH-mi_request] 重建 cookie jar 失败: {e}"
+                                )
+                            # 再把恢复登录没补上的旧 cookie 从快照补回来
+                            # （只补 jar 里还没有的，登录新拿到的优先）。
+                            # 注意：.mi.token 在上一次登录失败时可能已被删、
+                            # 或只剩当次 sid，get_cookie() 未必能重建，
+                            # 快照是最后一道防线。
+                            try:
+                                jar = auth_manager.mi_session.cookie_jar
+                                existing = {
+                                    (m["domain"], m["path"], m.key) for m in jar
+                                }
+                                missing = [
+                                    m
+                                    for m in saved_cookies
+                                    if (m["domain"], m["path"], m.key) not in existing
+                                ]
+                                if missing:
+                                    # update_cookies 要的是 (name, morsel) 对，
+                                    # 直接传 Morsel 列表会在 for name, cookie in cookies
+                                    # 处解包失败；带上 key 才能原样保留 domain/path。
+                                    jar.update_cookies([(m.key, m) for m in missing])
+                                    auth_manager.log.info(
+                                        "[PATCH-mi_request] 从快照补回 "
+                                        f"{len(missing)} 个 cookie"
+                                    )
+                            except Exception as e:
+                                auth_manager.log.warning(
+                                    f"[PATCH-mi_request] 从快照补回 cookie 失败: {e}"
                                 )
                             return await original_mi_request(
                                 sid, url, data, headers, False
@@ -385,25 +425,38 @@ class AuthManager:
                 with open(auth_path, encoding="utf-8") as f:
                     user_data = json.loads(f.read())
                     self.device_id = user_data["deviceId"]
-                    account.token = {
+                    token_values = {
                         "passToken": user_data["passToken"],
                         "userId": user_data["userId"],
                         "deviceId": self.device_id,
                     }
+                    # 合并而不是替换：保留已登录的各 sid 条目（micoapi/xiaomiio），
+                    # 否则一次 xiaomiio 恢复就会把 token 里的 micoapi 顶掉，
+                    # 登录成功后写回 .mi.token 时 micoapi 也随之丢失，
+                    # get_cookie() 随后因取不到 micoapi 而失败。
+                    if not isinstance(account.token, dict):
+                        account.token = token_values
+                    else:
+                        account.token.update(token_values)
                     self.log.debug(
                         f"[AUTH-set_token] 从 auth.json 加载 token, "
-                        f"userId={user_data.get('userId')}, "
+                        f"userId={user_data.get("userId")}, "
                         f"deviceId={self.device_id}"
                     )
             except Exception as e:
                 self.log.error(f"[AUTH-set_token] 读取 auth.json 失败: {e}")
         elif self.config.cookie:
             cookies_dict = parse_cookie_string_to_dict(self.config.cookie)
-            account.token = {
+            token_values = {
                 "passToken": cookies_dict["passToken"],
                 "userId": cookies_dict["userId"],
                 "deviceId": self.device_id,
             }
+            # 同上：合并而不是替换，保留已登录的各 sid 条目。
+            if not isinstance(account.token, dict):
+                account.token = token_values
+            else:
+                account.token.update(token_values)
             self.log.debug("[AUTH-set_token] 从 cookie 配置加载 token")
         else:
             self.log.warning(
@@ -427,7 +480,14 @@ class AuthManager:
                 user_data = json.loads(f.read())
             self.log.info("[AUTH-get_cookie] .mi.token 文件加载成功")
             user_id = user_data.get("userId")
-            service_token = user_data.get("micoapi")[1]
+            micoapi_data = user_data.get("micoapi")
+            if not micoapi_data or len(micoapi_data) < 2:
+                # 文件本身没问题，只是没有 micoapi 条目（例如上一次登录失败时
+                # 文件被删、或上一次只恢复了 xiaomiio，写回时把 micoapi 顶掉了）。
+                # 抛错走下面的内存 token 降级路径，不要直接取 [1] 触发
+                # "NoneType" object is not subscriptable。
+                raise ValueError(".mi.token 中缺少 micoapi 数据")
+            service_token = micoapi_data[1]
             device_id = self.config.get_one_device_id()
             cookie_string = COOKIE_TEMPLATE.format(
                 device_id=device_id, service_token=service_token, user_id=user_id
